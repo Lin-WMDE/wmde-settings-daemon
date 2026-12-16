@@ -168,6 +168,7 @@ pub async fn watch_theme(
     });
     set_gnome_theme_look(&theme);
     sync_gnome_cursor_size();
+    sync_gnome_cursor_theme();
 
     if tk.apply_theme_global {
         // Write the exports for both themes in case they have changed in the meantime
@@ -599,6 +600,38 @@ pub fn sync_gnome_cursor_size() {
 }
 
 pub const COSMIC_COMP_CURSOR_SIZE_KEY: &str = "cursor_size";
+
+// WMDE: mirror the compositor's cursor theme too. Unset, the compositor uses
+// `$XCURSOR_THEME` and then WMDE-cursors, so GTK gets the same answer.
+/// Mirror the compositor's `cursor_theme` to GTK, for apps that draw their own cursor.
+pub fn sync_gnome_cursor_theme() {
+    let theme = cosmic_config::Config::new(crate::locale::COSMIC_COMP_ID, 1)
+        .ok()
+        .and_then(|config| {
+            config
+                .get::<Option<String>>(COSMIC_COMP_CURSOR_THEME_KEY)
+                .ok()
+        })
+        .flatten()
+        .filter(|theme| !theme.is_empty())
+        .or_else(|| {
+            std::env::var("XCURSOR_THEME")
+                .ok()
+                .filter(|t| !t.is_empty())
+        })
+        .unwrap_or_else(|| DEFAULT_CURSOR_THEME.to_owned());
+
+    tokio::spawn(async move {
+        let _res = tokio::process::Command::new("gsettings")
+            .args(["set", "org.gnome.desktop.interface", "cursor-theme", &theme])
+            .status()
+            .await;
+    });
+}
+
+pub const COSMIC_COMP_CURSOR_THEME_KEY: &str = "cursor_theme";
+/// The theme the compositor falls back to, installed by wmde-themes.
+const DEFAULT_CURSOR_THEME: &str = "WMDE-cursors";
 
 fn set_gnome_button_layout(show_maximize: bool, show_minimize: bool) {
     tokio::spawn(async move {
