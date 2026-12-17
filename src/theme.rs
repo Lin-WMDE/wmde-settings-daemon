@@ -4,6 +4,7 @@
 // read config file for lat/long
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::bail;
@@ -584,19 +585,12 @@ pub fn sync_gnome_cursor_size() {
         .and_then(|config| config.get::<Option<u32>>(COSMIC_COMP_CURSOR_SIZE_KEY).ok())
         .flatten();
 
-    tokio::spawn(async move {
-        let size = size.map(|size| size.to_string());
-        // `None` resets to the session default.
-        let args = match &size {
-            Some(size) => vec!["set", "org.gnome.desktop.interface", "cursor-size", size],
-            None => vec!["reset", "org.gnome.desktop.interface", "cursor-size"],
-        };
-
-        let _res = tokio::process::Command::new("gsettings")
-            .args(args)
-            .status()
-            .await;
-    });
+    let size = size.map(|size| size.to_string());
+    // `None` resets to the session default.
+    match &size {
+        Some(size) => gsettings(&["set", "org.gnome.desktop.interface", "cursor-size", size]),
+        None => gsettings(&["reset", "org.gnome.desktop.interface", "cursor-size"]),
+    }
 }
 
 pub const COSMIC_COMP_CURSOR_SIZE_KEY: &str = "cursor_size";
@@ -621,12 +615,7 @@ pub fn sync_gnome_cursor_theme() {
         })
         .unwrap_or_else(|| DEFAULT_CURSOR_THEME.to_owned());
 
-    tokio::spawn(async move {
-        let _res = tokio::process::Command::new("gsettings")
-            .args(["set", "org.gnome.desktop.interface", "cursor-theme", &theme])
-            .status()
-            .await;
-    });
+    gsettings(&["set", "org.gnome.desktop.interface", "cursor-theme", &theme]);
 }
 
 pub const COSMIC_COMP_CURSOR_THEME_KEY: &str = "cursor_theme";
@@ -634,24 +623,19 @@ pub const COSMIC_COMP_CURSOR_THEME_KEY: &str = "cursor_theme";
 const DEFAULT_CURSOR_THEME: &str = "WMDE-cursors";
 
 fn set_gnome_button_layout(show_maximize: bool, show_minimize: bool) {
-    tokio::spawn(async move {
-        let layout = match (show_maximize, show_minimize) {
-            (true, true) => ":minimize,maximize,close",
-            (true, false) => ":maximize,close",
-            (false, true) => ":minimize,close",
-            (false, false) => ":close",
-        };
+    let layout = match (show_maximize, show_minimize) {
+        (true, true) => ":minimize,maximize,close",
+        (true, false) => ":maximize,close",
+        (false, true) => ":minimize,close",
+        (false, false) => ":close",
+    };
 
-        let _res = tokio::process::Command::new("gsettings")
-            .args([
-                "set",
-                "org.gnome.desktop.wm.preferences",
-                "button-layout",
-                layout,
-            ])
-            .status()
-            .await;
-    });
+    gsettings(&[
+        "set",
+        "org.gnome.desktop.wm.preferences",
+        "button-layout",
+        layout,
+    ]);
 }
 
 fn set_gnome_desktop_interface(is_dark: bool) {
@@ -661,27 +645,17 @@ fn set_gnome_desktop_interface(is_dark: bool) {
         "prefer-light"
     };
 
-    tokio::spawn(async {
-        let _res = tokio::process::Command::new("gsettings")
-            .args([
-                "set",
-                "org.gnome.desktop.interface",
-                "color-scheme",
-                color_scheme,
-            ])
-            .status()
-            .await;
-    });
+    gsettings(&[
+        "set",
+        "org.gnome.desktop.interface",
+        "color-scheme",
+        color_scheme,
+    ]);
 
     // WMDE: the WMDE GTK theme first, adw-gtk3 as the fallback; with neither installed
     // gtk-theme is left alone.
     if let Some(gtk_theme) = installed_gtk_theme(is_dark, &gtk_theme_dirs()) {
-        tokio::spawn(async move {
-            let _res = tokio::process::Command::new("gsettings")
-                .args(["set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme])
-                .status()
-                .await;
-        });
+        gsettings(&["set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme]);
     }
 }
 
@@ -718,68 +692,54 @@ fn gtk_theme_dirs() -> Vec<PathBuf> {
 }
 
 fn set_gnome_icon_theme(theme: String) {
-    tokio::spawn(async move {
-        let _res = tokio::process::Command::new("gsettings")
-            .args([
-                "set",
-                "org.gnome.desktop.interface",
-                "icon-theme",
-                theme.as_str(),
-            ])
-            .status()
-            .await;
-    });
+    gsettings(&[
+        "set",
+        "org.gnome.desktop.interface",
+        "icon-theme",
+        theme.as_str(),
+    ]);
 }
+
+/// WMDE: the size of both GTK fonts - the stack's interface text, 12 px, which is 9 pt at
+/// 96 DPI (`body` and `monotext` in `libcosmic/src/widget/text.rs`). The theme carries a
+/// family and no size, and the size the key held before is not kept: GTK text has to match
+/// the stack's.
+const GTK_FONT_SIZE_PT: &str = "9";
 
 fn set_gnome_font_name(family: String, font_key: &str) {
-    let font_key = font_key.to_owned();
+    // A full Pango description: VTE terminals and others expect the size in it.
+    let font_name = format!("{family} {GTK_FONT_SIZE_PT}");
+    gsettings(&["set", "org.gnome.desktop.interface", font_key, &font_name]);
+}
 
-    tokio::spawn(async move {
-        // Retrieve the current font size for the given GNOME font key. Omitting
-        // this may break apps that expect a full Pango font description like
-        // VTE terminals.
-        let size = get_gnome_font_size(&font_key).await;
-        let font_name = format!("{family} {size}");
+/// WMDE: runs `gsettings` with `args` after every earlier call has finished.
+///
+/// Each write used to be a process of its own, spawned and left to finish whenever, so two
+/// writes of one key could land in either order. The writes made at startup, with the mode
+/// read at startup, raced those of the first mode switch, and the stale value could win.
+/// One queue keeps the order in which the values were decided.
+fn gsettings(args: &[&str]) {
+    static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<Vec<String>>> = OnceLock::new();
 
-        let _res = tokio::process::Command::new("gsettings")
-            .args([
-                "set",
-                "org.gnome.desktop.interface",
-                &font_key,
-                font_name.as_str(),
-            ])
-            .status()
-            .await;
+    let queue = QUEUE.get_or_init(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
+        tokio::spawn(async move {
+            while let Some(args) = rx.recv().await {
+                if let Err(err) = tokio::process::Command::new("gsettings")
+                    .args(&args)
+                    .status()
+                    .await
+                {
+                    log::error!("Failed to run gsettings {args:?}: {err}");
+                }
+            }
+        });
+        tx
     });
-}
 
-async fn get_gnome_font_size(key: &str) -> String {
-    let current = tokio::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", key])
-        .output()
-        .await
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-
-    current
-        .as_deref()
-        .and_then(font_description_size)
-        // WMDE: fall back to the stack's interface text size, 12px, which is 9pt at 96 DPI
-        // (upstream falls back to COSMIC's 14px, 10.5pt).
-        .unwrap_or("9")
-        .to_owned()
-}
-
-fn font_description_size(description: &str) -> Option<&str> {
-    // WMDE: `gsettings get` prints the value as a quoted GVariant ('Noto Sans 11'), so without
-    // the quotes stripped the size never parsed and the fallback always overwrote it.
-    let description = description.trim().trim_matches(|c| c == '\'' || c == '"');
-    let (_, size) = description.rsplit_once(' ')?;
-    let number = size.strip_suffix("px").unwrap_or(size);
-    let value: f64 = number.parse().ok()?;
-
-    (value.is_finite() && value > 0.0).then_some(size)
+    if let Err(err) = queue.send(args.iter().map(|&arg| arg.to_owned()).collect()) {
+        log::error!("Failed to queue gsettings {:?}", err.0);
+    }
 }
 
 fn set_flatpak_overrides() {
@@ -809,7 +769,7 @@ fn set_flatpak_overrides() {
 
 #[cfg(test)]
 mod tests {
-    use super::{font_description_size, installed_gtk_theme};
+    use super::installed_gtk_theme;
     use std::path::{Path, PathBuf};
 
     fn theme_dir(root: &Path, place: &str, name: &str, loadable: bool) -> PathBuf {
@@ -839,14 +799,5 @@ mod tests {
         assert_eq!(installed_gtk_theme(false, &[]), None);
 
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn the_size_is_read_from_what_gsettings_prints() {
-        assert_eq!(font_description_size("'Noto Sans 11'\n"), Some("11"));
-        assert_eq!(font_description_size("'Noto Sans Mono 10.5'"), Some("10.5"));
-        assert_eq!(font_description_size("Noto Sans 14px"), Some("14px"));
-        assert_eq!(font_description_size("'Noto Sans'"), None);
-        assert_eq!(font_description_size("''"), None);
     }
 }
