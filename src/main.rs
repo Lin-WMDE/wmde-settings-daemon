@@ -38,6 +38,7 @@ mod pipewire;
 mod theme;
 mod time;
 mod utils;
+mod vpn_keeper;
 mod wayland;
 
 // Use seperate HasDisplayBrightness, or -1?
@@ -638,6 +639,7 @@ async fn main() -> ExitCode {
             });
 
             tokio::task::spawn_local(battery::low_power_monitor());
+            tokio::task::spawn_local(vpn_keeper::run());
 
             let conn_clone = connection.clone();
             task::spawn_local(async move {

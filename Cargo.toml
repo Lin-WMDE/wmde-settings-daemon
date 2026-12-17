@@ -69,6 +69,9 @@ cctk = { package = "cosmic-client-toolkit", git = "https://github.com/pop-os/cos
 calloop = "0.14.5"
 calloop-wayland-source = "0.4.1"
 
+[dev-dependencies]
+ron = "0.12.3"
+
 # Unify every libcosmic crate on the local WMDE fork. Patch BOTH pop-os URL
 # forms so transitively-pulled cosmic-config resolves to the same version as ours.
 [patch."https://github.com/pop-os/libcosmic"]

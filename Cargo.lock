@@ -6739,6 +6739,7 @@ dependencies = [
  "memoize",
  "notify",
  "notify-rust",
+ "ron",
  "serde",
  "sunrise",
  "tokio",
