@@ -578,6 +578,13 @@ fn set_gnome_theme_look(theme: &Theme) {
     set_gnome_icon_theme(theme.icon_theme.clone());
     set_gnome_font_name(theme.font.family.clone(), "font-name");
     set_gnome_font_name(theme.mono_font.family.clone(), "monospace-font-name");
+    // WMDE: scroll bars stay visible, as libcosmic draws them.
+    gsettings(&[
+        "set",
+        "org.gnome.desktop.interface",
+        "overlay-scrolling",
+        "false",
+    ]);
 }
 
 /// Mirror cosmic-comp's `cursor_size` to GTK, for apps that draw their own cursor.
