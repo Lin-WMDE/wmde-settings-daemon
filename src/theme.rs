@@ -3,7 +3,7 @@
 // when the theme is set to auto-export color palette, write to gtk3 / gtk4 / kde / ... css files
 // read config file for lat/long
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::bail;
@@ -655,14 +655,10 @@ fn set_gnome_button_layout(show_maximize: bool, show_minimize: bool) {
 }
 
 fn set_gnome_desktop_interface(is_dark: bool) {
-    let (color_scheme, adw_theme, adw_theme_path) = if is_dark {
-        (
-            "prefer-dark",
-            "adw-gtk3-dark",
-            "/usr/share/themes/adw-gtk3-dark",
-        )
+    let color_scheme = if is_dark {
+        "prefer-dark"
     } else {
-        ("prefer-light", "adw-gtk3", "/usr/share/themes/adw-gtk3")
+        "prefer-light"
     };
 
     tokio::spawn(async {
@@ -677,14 +673,48 @@ fn set_gnome_desktop_interface(is_dark: bool) {
             .await;
     });
 
-    if Path::new(adw_theme_path).exists() {
-        tokio::spawn(async {
+    // WMDE: the WMDE GTK theme first, adw-gtk3 as the fallback; with neither installed
+    // gtk-theme is left alone.
+    if let Some(gtk_theme) = installed_gtk_theme(is_dark, &gtk_theme_dirs()) {
+        tokio::spawn(async move {
             let _res = tokio::process::Command::new("gsettings")
-                .args(["set", "org.gnome.desktop.interface", "gtk-theme", adw_theme])
+                .args(["set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme])
                 .status()
                 .await;
         });
     }
+}
+
+/// GTK themes in order of preference, as (light, dark).
+const GTK_THEMES: [(&str, &str); 2] = [("WMDE", "WMDE-dark"), ("adw-gtk3", "adw-gtk3-dark")];
+
+/// The first preferred GTK theme that GTK 3 can load from one of `dirs`.
+fn installed_gtk_theme(is_dark: bool, dirs: &[PathBuf]) -> Option<&'static str> {
+    GTK_THEMES
+        .into_iter()
+        .map(|(light, dark)| if is_dark { dark } else { light })
+        .find(|name| {
+            dirs.iter()
+                .any(|dir| dir.join(name).join("gtk-3.0/gtk.css").is_file())
+        })
+}
+
+/// Where GTK looks for themes: `$XDG_DATA_HOME/themes`, `~/.themes`, `$XDG_DATA_DIRS/themes`.
+fn gtk_theme_dirs() -> Vec<PathBuf> {
+    let data_dirs = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+
+    dirs::data_dir()
+        .map(|dir| dir.join("themes"))
+        .into_iter()
+        .chain(dirs::home_dir().map(|home| home.join(".themes")))
+        .chain(
+            std::env::split_paths(&data_dirs)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("themes")),
+        )
+        .collect()
 }
 
 fn set_gnome_icon_theme(theme: String) {
@@ -779,7 +809,37 @@ fn set_flatpak_overrides() {
 
 #[cfg(test)]
 mod tests {
-    use super::font_description_size;
+    use super::{font_description_size, installed_gtk_theme};
+    use std::path::{Path, PathBuf};
+
+    fn theme_dir(root: &Path, place: &str, name: &str, loadable: bool) -> PathBuf {
+        let dir = root.join(place);
+        let theme = dir.join(name);
+        std::fs::create_dir_all(&theme).unwrap();
+        if loadable {
+            std::fs::create_dir_all(theme.join("gtk-3.0")).unwrap();
+            std::fs::write(theme.join("gtk-3.0/gtk.css"), "").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn the_wmde_gtk_theme_wins_wherever_it_lies() {
+        let root = std::env::temp_dir().join(format!("wmde-gtk-theme-{}", std::process::id()));
+        let system = theme_dir(&root, "share", "adw-gtk3", true);
+        theme_dir(&root, "share", "adw-gtk3-dark", true);
+        // A bare directory without gtk-3.0 is not a theme GTK can load.
+        let user = theme_dir(&root, "local", "WMDE-dark", false);
+        theme_dir(&root, "local", "WMDE", true);
+        let dirs = [system, user];
+
+        assert_eq!(installed_gtk_theme(false, &dirs), Some("WMDE"));
+        assert_eq!(installed_gtk_theme(true, &dirs), Some("adw-gtk3-dark"));
+        assert_eq!(installed_gtk_theme(true, &dirs[1..]), None);
+        assert_eq!(installed_gtk_theme(false, &[]), None);
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn the_size_is_read_from_what_gsettings_prints() {
