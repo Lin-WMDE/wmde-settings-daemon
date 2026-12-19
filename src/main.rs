@@ -470,7 +470,11 @@ async fn main() -> ExitCode {
                 return futures::future::pending().await;
             };
 
+            // WMDE: biased, termination first. At the end of a session systemd sends SIGTERM
+            // and right after it SIGHUP; an unbiased select picked the hangup about half the
+            // time and re-executed the daemon into the dying session.
             tokio::select! {
+                biased;
                 _ = sigint.recv() => {}
                 _ = sigterm.recv() => {}
                 _ = sighup.recv() => {
@@ -808,7 +812,8 @@ async fn main() -> ExitCode {
         }
         1
     } else if let Err(why) = result {
-        eprintln!("wmde-settings-daemon failed: {why}");
+        // WMDE: log, not eprintln!: eprintln! panics once the session has closed stderr.
+        log::error!("wmde-settings-daemon failed: {why}");
         1
     } else {
         0

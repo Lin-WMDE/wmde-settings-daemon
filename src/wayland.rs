@@ -19,18 +19,15 @@ pub enum Cmd {
 }
 
 pub fn run() -> calloop::channel::Sender<Cmd> {
+    // WMDE: no compositor means the session is over, typically because it ended while the
+    // daemon was still starting. Leave quietly: unwrapping aborted with a core dump, and
+    // staying would keep the ended session open.
+    let conn = Connection::connect_to_env().unwrap_or_else(|err| {
+        log::error!("No Wayland connection, the session is gone: {err}");
+        std::process::exit(1);
+    });
     let (sender, channel) = calloop::channel::channel();
-
-    // WMDE: a session that ends while the daemon is still starting leaves no compositor to
-    // connect to. Without a connection the sender goes nowhere and input source switching
-    // is off; unwrapping aborted the daemon (panic = abort) with a core dump.
-    match Connection::connect_to_env() {
-        Ok(conn) => {
-            thread::spawn(move || thread(conn, channel));
-        }
-        Err(err) => log::warn!("No Wayland connection, input source switching is off: {err}"),
-    }
-
+    thread::spawn(move || thread(conn, channel));
     sender
 }
 
@@ -162,8 +159,8 @@ fn thread(conn: Connection, channel: calloop::channel::Channel<Cmd>) {
     let (globals, event_queue) = match registry_queue_init(&conn) {
         Ok(registry) => registry,
         Err(err) => {
-            log::warn!("Wayland registry unavailable, input source switching is off: {err}");
-            return;
+            log::error!("No Wayland registry, the session is gone: {err}");
+            std::process::exit(1);
         }
     };
     let qh: QueueHandle<AppData> = event_queue.handle();
