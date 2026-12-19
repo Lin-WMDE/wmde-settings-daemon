@@ -19,9 +19,18 @@ pub enum Cmd {
 }
 
 pub fn run() -> calloop::channel::Sender<Cmd> {
-    let conn = Connection::connect_to_env().unwrap();
     let (sender, channel) = calloop::channel::channel();
-    thread::spawn(move || thread(conn, channel));
+
+    // WMDE: a session that ends while the daemon is still starting leaves no compositor to
+    // connect to. Without a connection the sender goes nowhere and input source switching
+    // is off; unwrapping aborted the daemon (panic = abort) with a core dump.
+    match Connection::connect_to_env() {
+        Ok(conn) => {
+            thread::spawn(move || thread(conn, channel));
+        }
+        Err(err) => log::warn!("No Wayland connection, input source switching is off: {err}"),
+    }
+
     sender
 }
 
@@ -150,7 +159,13 @@ impl SeatHandler for AppData {
 }
 
 fn thread(conn: Connection, channel: calloop::channel::Channel<Cmd>) {
-    let (globals, event_queue) = registry_queue_init(&conn).unwrap();
+    let (globals, event_queue) = match registry_queue_init(&conn) {
+        Ok(registry) => registry,
+        Err(err) => {
+            log::warn!("Wayland registry unavailable, input source switching is off: {err}");
+            return;
+        }
+    };
     let qh: QueueHandle<AppData> = event_queue.handle();
     let registry_state = RegistryState::new(&globals);
     let seat_state = SeatState::new(&globals, &qh);
