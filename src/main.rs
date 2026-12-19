@@ -459,6 +459,9 @@ async fn main() -> ExitCode {
         .ok()
         .and_then(|p| p.canonicalize().ok());
 
+    // WMDE: closed when the Wayland thread ends, that is when the compositor is gone.
+    let (wayland_gone_tx, wayland_gone_rx) = tokio::sync::oneshot::channel::<()>();
+
     let signal_term_fut = std::pin::pin!({
         let restart_signal = Arc::clone(&restart_signal);
         let sigint = tokio::signal::unix::signal(SignalKind::interrupt()).ok();
@@ -472,11 +475,14 @@ async fn main() -> ExitCode {
 
             // WMDE: biased, termination first. At the end of a session systemd sends SIGTERM
             // and right after it SIGHUP; an unbiased select picked the hangup about half the
-            // time and re-executed the daemon into the dying session.
+            // time and re-executed the daemon into the dying session. A compositor that is
+            // gone ends the session too: the session restarts as a whole and starts its own
+            // daemon, so this one must neither restart nor stay.
             tokio::select! {
                 biased;
                 _ = sigint.recv() => {}
                 _ = sigterm.recv() => {}
+                _ = wayland_gone_rx => {}
                 _ = sighup.recv() => {
                     restart_signal.store(true, Ordering::Relaxed);
                 }
@@ -628,7 +634,7 @@ async fn main() -> ExitCode {
                 display_brightness_device,
                 watched_configs: watched_configs.clone(),
                 watched_states: watched_states.clone(),
-                wayland_sender: wayland::run(),
+                wayland_sender: wayland::run(wayland_gone_tx),
             };
 
             let connection = zbus::connection::Builder::session()

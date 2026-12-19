@@ -18,7 +18,8 @@ pub enum Cmd {
     InputSourceSwitch,
 }
 
-pub fn run() -> calloop::channel::Sender<Cmd> {
+/// `gone` is dropped when the Wayland thread ends, which tells `main` the session is over.
+pub fn run(gone: tokio::sync::oneshot::Sender<()>) -> calloop::channel::Sender<Cmd> {
     // WMDE: no compositor means the session is over, typically because it ended while the
     // daemon was still starting. Leave quietly: unwrapping aborted with a core dump, and
     // staying would keep the ended session open.
@@ -27,7 +28,10 @@ pub fn run() -> calloop::channel::Sender<Cmd> {
         std::process::exit(1);
     });
     let (sender, channel) = calloop::channel::channel();
-    thread::spawn(move || thread(conn, channel));
+    thread::spawn(move || {
+        thread(conn, channel);
+        drop(gone);
+    });
     sender
 }
 
