@@ -181,7 +181,12 @@ fn thread(conn: Connection, channel: calloop::channel::Channel<Cmd>) {
         current_layout: 0,
     };
     while app_data.running {
-        event_loop.dispatch(None, &mut app_data).unwrap();
+        // WMDE: the connection goes away with the compositor at the end of the session.
+        // Unwrapping that error aborted the daemon (panic = abort) with a core dump.
+        if let Err(err) = event_loop.dispatch(None, &mut app_data) {
+            log::warn!("Wayland event loop stopped: {err}");
+            break;
+        }
     }
 }
 

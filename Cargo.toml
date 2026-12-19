@@ -68,6 +68,10 @@ zbus = { version = "6.2.1", default-features = false, features = ["tokio"] }
 cctk = { package = "cosmic-client-toolkit", git = "https://github.com/pop-os/cosmic-protocols" }
 calloop = "0.14.5"
 calloop-wayland-source = "0.4.1"
+# WMDE: only for the `log` feature. Without it wayland-backend reports a broken connection
+# with eprintln!, which panics once the session has closed stderr, and panic = abort turns
+# that into a core dump at every unlucky logout.
+wayland-backend = { version = "0.3.17", features = ["log"] }
 
 [dev-dependencies]
 ron = "0.12.3"
