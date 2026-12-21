@@ -140,7 +140,11 @@ impl Node {
                             is_internal = true;
                             MediaClass::Sink
                         }
+                        // WMDE: a virtual device (a virtual cable, a program's microphone) is
+                        // listed with the cards, as Windows lists one.
+                        "Audio/Sink/Virtual" => MediaClass::Sink,
                         "Audio/Source" => MediaClass::Source,
+                        "Audio/Source/Virtual" => MediaClass::Source,
                         "Audio/Source/Internal" => {
                             is_internal = true;
                             MediaClass::Source
