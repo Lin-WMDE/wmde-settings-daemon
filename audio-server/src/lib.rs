@@ -16,3 +16,6 @@ pub use server::Server;
 
 /// WMDE: sounds of system events.
 pub mod sounds;
+
+/// WMDE: numbers that tell identical devices apart.
+pub mod labels;

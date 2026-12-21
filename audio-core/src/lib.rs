@@ -244,6 +244,10 @@ pub struct DeviceInfo {
     pub name: String,
     pub description: String,
     pub icon_name: String,
+    /// WMDE: `description` as shown. Identical devices get `N- ` in front from the second
+    /// on (`2- USB Audio Device`), in the order of their ALSA card, then their name.
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
@@ -286,6 +290,11 @@ pub struct NodeInfo {
     pub device_id: Option<u32>,
     pub card_profile_device: Option<u32>,
     pub is_sink: bool,
+    /// WMDE: `description` as shown: with the number of its device, as in
+    /// [`DeviceInfo::label`]; a node without a device is numbered among the nodes without
+    /// one of the same direction, in the order of their names.
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

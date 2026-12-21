@@ -11,6 +11,8 @@ pub struct Device {
     pub name: String,
     pub description: String,
     pub icon_name: String,
+    /// WMDE: the ALSA card number (`api.alsa.card`), when the device is an ALSA card.
+    pub alsa_card: Option<u32>,
 }
 
 impl Device {
@@ -24,6 +26,9 @@ impl Device {
             name: props.get("device.name")?.to_owned(),
             description: props.get("device.description")?.to_owned(),
             icon_name: props.get("device.icon-name")?.to_owned(),
+            alsa_card: props
+                .get("api.alsa.card")
+                .and_then(|card| card.parse::<u32>().ok()),
         };
 
         Some(device)

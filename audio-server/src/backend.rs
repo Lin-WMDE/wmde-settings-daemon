@@ -89,6 +89,9 @@ pub struct Model {
 
     /// Information about devices that are shared with subscribed varlink clients.
     device_info: IntMap<DeviceId, cosmic_settings_audio_core::DeviceInfo>,
+    /// WMDE: the order identical devices are numbered in: ALSA card number (none last),
+    /// then device name.
+    device_order: IntMap<DeviceId, (u32, String)>,
     /// All known device profiles that devices can be assigned.
     device_profiles: IntMap<DeviceId, Vec<pipewire::Profile>>,
     /// Tracking headset and headphone profiles
@@ -194,6 +197,7 @@ impl Model {
             playback_targets: Default::default(),
             playback_sink_ids: Default::default(),
             device_info: Default::default(),
+            device_order: Default::default(),
             device_profiles: Default::default(),
             active_profiles: Default::default(),
             active_routes: Default::default(),
@@ -949,18 +953,27 @@ impl Model {
             pipewire::Event::AddDevice(device) => {
                 tracing::debug!(target: "audio-backend", "Device {} added: {}", device.id, device.description);
                 let info = cosmic_settings_audio_core::DeviceInfo {
+                    label: device.description.clone(),
                     name: device.name,
                     description: device.description,
                     icon_name: device.icon_name,
                 };
+                self.device_order.insert(
+                    device.id,
+                    (device.alsa_card.unwrap_or(u32::MAX), info.name.clone()),
+                );
 
                 // Ignore headset detection for bluetooth devices.
                 if !info.name.starts_with("bluez") {
                     self.device_headset_check.insert(device.id, None);
                 }
 
-                self.device_info.insert(device.id, info.clone());
-                self.emit_event(Event::Device(device.id, info)).await;
+                self.device_info.insert(device.id, info);
+                // WMDE: a new twin can renumber the devices it shares a description with.
+                self.relabel(Some(device.id), None).await;
+                if let Some(info) = self.device_info.get(device.id).cloned() {
+                    self.emit_event(Event::Device(device.id, info)).await;
+                }
             }
 
             pipewire::Event::AddNode(node) => {
@@ -973,6 +986,7 @@ impl Model {
                 }
 
                 let info = cosmic_settings_audio_core::NodeInfo {
+                    label: node.description.clone(),
                     name: node.node_name.clone(),
                     description: node.description,
                     device_profile_description: node.device_profile_description,
@@ -1058,8 +1072,11 @@ impl Model {
 
                 // Playback streams have their own dedicated event.
                 if !matches!(node.media_class, pipewire::MediaClass::Playback) {
-                    self.node_info.insert(node.object_id, info.clone());
-                    self.emit_event(Event::Node(node.object_id, info)).await;
+                    self.node_info.insert(node.object_id, info);
+                    self.relabel(None, Some(node.object_id)).await;
+                    if let Some(info) = self.node_info.get(node.object_id).cloned() {
+                        self.emit_event(Event::Node(node.object_id, info)).await;
+                    }
                 }
             }
 
@@ -1180,11 +1197,74 @@ impl Model {
         _ = self.device_headset_check.remove(id);
         _ = self.device_headset_profiles.remove(id);
         _ = self.device_info.remove(id);
+        _ = self.device_order.remove(id);
         _ = self.device_profiles.remove(id);
         _ = self.active_profiles.remove(id);
         _ = self.device_routes.remove(id);
         _ = self.active_routes.remove(id);
         self.emit_event(Event::RemoveDevice(id)).await;
+        self.relabel(None, None).await;
+    }
+
+    /// WMDE: number identical devices and the nodes on them (see [`crate::labels`]) and
+    /// send every label that changed, except the fresh device or node the caller is about
+    /// to announce itself.
+    async fn relabel(&mut self, fresh_device: Option<DeviceId>, fresh_node: Option<NodeId>) {
+        use crate::labels::{numbered, positions};
+
+        let device_positions = positions(self.device_info.iter().map(|(id, info)| {
+            let key = self
+                .device_order
+                .get(id)
+                .cloned()
+                .unwrap_or((u32::MAX, info.name.clone()));
+            (id, info.description.as_str(), key)
+        }));
+
+        let mut changed = Vec::new();
+        for (id, info) in self.device_info.iter_mut() {
+            let label = numbered(
+                &info.description,
+                device_positions.get(&id).copied().unwrap_or(0),
+            );
+            if info.label != label {
+                info.label = label;
+                if fresh_device != Some(id) {
+                    changed.push(Event::Device(id, info.clone()));
+                }
+            }
+        }
+
+        // A node on a device carries its device's number; a node without one is numbered
+        // among the nodes without one of the same direction.
+        let loose = |is_sink: bool| {
+            positions(
+                self.node_info
+                    .iter()
+                    .filter(|(_, node)| node.device_id.is_none() && node.is_sink == is_sink)
+                    .map(|(id, node)| (id, node.description.as_str(), node.name.clone())),
+            )
+        };
+        let (loose_sinks, loose_sources) = (loose(true), loose(false));
+
+        for (id, node) in self.node_info.iter_mut() {
+            let position = match node.device_id {
+                Some(device_id) => device_positions.get(&device_id).copied(),
+                None if node.is_sink => loose_sinks.get(&id).copied(),
+                None => loose_sources.get(&id).copied(),
+            };
+            let label = numbered(&node.description, position.unwrap_or(0));
+            if node.label != label {
+                node.label = label;
+                if fresh_node != Some(id) {
+                    changed.push(Event::Node(id, node.clone()));
+                }
+            }
+        }
+
+        for event in changed {
+            self.emit_event(event).await;
+        }
     }
 
     async fn remove_node(&mut self, id: NodeId) {
@@ -1226,6 +1306,7 @@ impl Model {
         _ = self.node_volumes.remove(id);
 
         self.emit_event(Event::RemoveNode(id)).await;
+        self.relabel(None, None).await;
     }
 
     /// Set the default sink device by its the node ID.
