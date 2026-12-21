@@ -23,8 +23,11 @@ license=('GPL-3.0-or-later')
 # (mono output, non-device nodes) against them, and pipewire alone pulls neither. Without
 # wireplumber no device is routed at all - no sound, the volume applet sees no outputs;
 # without pipewire-pulse every application on the PulseAudio API stays silent.
+# pipewire-audio and sound-theme-freedesktop: system event sounds are files of the
+# freedesktop sound theme, played with pw-play.
 depends=('glibc' 'gcc-libs' 'pipewire' 'libpulse' 'libxkbcommon'
-         'systemd-libs' 'dbus' 'ddcutil' 'wireplumber' 'pipewire-pulse')
+         'systemd-libs' 'dbus' 'ddcutil' 'wireplumber' 'pipewire-pulse'
+         'pipewire-audio' 'sound-theme-freedesktop')
 makedepends=('rust' 'cargo' 'git' 'just' 'clang' 'lld' 'pkgconf'
              'pipewire' 'libxkbcommon' 'systemd')
 # !lto: makepkg's LTO option injects -flto into CFLAGS, which the cc crate uses

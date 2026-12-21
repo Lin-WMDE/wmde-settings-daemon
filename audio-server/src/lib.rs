@@ -13,3 +13,6 @@ pub use codec::EventCodec;
 
 pub mod server;
 pub use server::Server;
+
+/// WMDE: sounds of system events.
+pub mod sounds;

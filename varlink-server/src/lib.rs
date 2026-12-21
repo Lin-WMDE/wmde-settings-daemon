@@ -325,6 +325,30 @@ where
             .await
     }
 
+    /// WMDE: the sound of a system event, or `sound` in its place.
+    #[zlink(
+        interface = "fun.wmde.Settings.Audio",
+        rename = "PlayEventSound"
+    )]
+    pub async fn audio_play_event_sound(
+        &mut self,
+        event: audio::SoundEvent,
+        sound: Option<String>,
+    ) -> Result<(), audio::Error> {
+        self.0
+            .lock()
+            .await
+            .audio_server
+            .play_event_sound(event, sound)
+            .await
+    }
+
+    /// WMDE: a sound to listen to, regardless of the event switches.
+    #[zlink(interface = "fun.wmde.Settings.Audio", rename = "PreviewSound")]
+    pub async fn audio_preview_sound(&mut self, sound: String) -> Result<(), audio::Error> {
+        self.0.lock().await.audio_server.preview_sound(sound).await
+    }
+
     #[zlink(
         interface = "fun.wmde.Settings.Audio",
         rename = "SetPlaybackSink"

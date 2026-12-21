@@ -152,4 +152,15 @@ pub trait CosmicAudioProxy {
         playback_id: u32,
         sink_id: u32,
     ) -> zlink::Result<Result<(), Error>>;
+
+    /// WMDE: play the sound of a system event, or `sound` in its place (a name in the
+    /// sound theme or an absolute path), unless the event is switched off.
+    async fn play_event_sound(
+        &mut self,
+        event: SoundEvent,
+        sound: Option<String>,
+    ) -> zlink::Result<Result<(), Error>>;
+
+    /// WMDE: play a sound at the event sound volume, regardless of the event switches.
+    async fn preview_sound(&mut self, sound: String) -> zlink::Result<Result<(), Error>>;
 }

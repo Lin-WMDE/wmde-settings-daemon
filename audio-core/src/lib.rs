@@ -13,6 +13,8 @@ pub enum Error {
     NoActiveSource,
     InvalidPlayback,
     InvalidSink,
+    /// WMDE: no file of the sound theme, or no such file, for this sound.
+    SoundNotFound { sound: String },
 }
 
 impl std::fmt::Display for Error {
@@ -24,11 +26,64 @@ impl std::fmt::Display for Error {
             Error::NoActiveSource => f.write_str("no active source to apply operation to"),
             Error::InvalidPlayback => f.write_str("node is not an audio playback stream"),
             Error::InvalidSink => f.write_str("node is not an audio sink"),
+            Error::SoundNotFound { sound } => write!(f, "no sound file for {sound:?}"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+/// WMDE: a system event with a sound of its own, played by the audio server.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, zlink::introspect::Type,
+)]
+pub enum SoundEvent {
+    /// The output volume was changed.
+    VolumeChange,
+    /// A notification was shown.
+    Notification,
+}
+
+/// WMDE: the audio config, read by the audio server and written by Settings.
+pub const AUDIO_CONFIG: &str = "fun.wmde.Audio";
+/// WMDE: version of [`AUDIO_CONFIG`].
+pub const AUDIO_CONFIG_VERSION: u64 = 1;
+/// WMDE: key of the volume of event sounds, a percentage of the output volume.
+pub const ALERT_VOLUME_KEY: &str = "alert_volume";
+/// WMDE: the volume of event sounds without the key.
+pub const ALERT_VOLUME_DEFAULT: u32 = 50;
+/// WMDE: the sound theme event sounds are taken from.
+pub const SOUND_THEME: &str = "freedesktop";
+
+/// WMDE: what an event plays: a switch and a sound, a name in the sound theme or an
+/// absolute path to a file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct EventSound {
+    pub enabled: bool,
+    pub sound: String,
+}
+
+impl SoundEvent {
+    /// The key of the event's [`EventSound`] in [`AUDIO_CONFIG`].
+    pub fn config_key(self) -> &'static str {
+        match self {
+            Self::VolumeChange => "sound_volume_change",
+            Self::Notification => "sound_notification",
+        }
+    }
+
+    /// The event's [`EventSound`] without the key: on, with the theme's sound for it.
+    pub fn default_sound(self) -> EventSound {
+        let sound = match self {
+            Self::VolumeChange => "audio-volume-change",
+            Self::Notification => "message-new-instant",
+        };
+        EventSound {
+            enabled: true,
+            sound: sound.to_owned(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, zlink::introspect::Type)]
 pub struct Node {
