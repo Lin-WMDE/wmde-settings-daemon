@@ -3,7 +3,7 @@
 
 //! Interfaces for implementing the varlink methods for `fun.wmde.Settings.Audio`.
 
-use cosmic_settings_audio_core::{Error, Mute, Node, SoundEvent, Volume};
+use cosmic_settings_audio_core::{Error, Mute, Node, SoundEvent, SoundNames, Volume};
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
@@ -31,6 +31,13 @@ impl Server {
         sound: Option<String>,
     ) -> Result<(), Error> {
         self.sounds.play_event(event, sound).await
+    }
+
+    /// WMDE: the sounds of the sound theme to choose an event sound from.
+    pub async fn sound_names(&self) -> Result<SoundNames, Error> {
+        Ok(SoundNames {
+            names: crate::sounds::names(),
+        })
     }
 
     /// WMDE: play `sound` at the event sound volume, regardless of the event switches.

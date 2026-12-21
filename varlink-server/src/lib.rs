@@ -343,6 +343,12 @@ where
             .await
     }
 
+    /// WMDE: the sounds of the sound theme to choose an event sound from.
+    #[zlink(interface = "fun.wmde.Settings.Audio", rename = "SoundNames")]
+    pub async fn audio_sound_names(&mut self) -> Result<audio::SoundNames, audio::Error> {
+        self.0.lock().await.audio_server.sound_names().await
+    }
+
     /// WMDE: a sound to listen to, regardless of the event switches.
     #[zlink(interface = "fun.wmde.Settings.Audio", rename = "PreviewSound")]
     pub async fn audio_preview_sound(&mut self, sound: String) -> Result<(), audio::Error> {

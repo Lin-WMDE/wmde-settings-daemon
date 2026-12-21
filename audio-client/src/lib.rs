@@ -161,6 +161,9 @@ pub trait CosmicAudioProxy {
         sound: Option<String>,
     ) -> zlink::Result<Result<(), Error>>;
 
+    /// WMDE: the sounds of the sound theme to choose an event sound from.
+    async fn sound_names(&mut self) -> zlink::Result<Result<SoundNames, Error>>;
+
     /// WMDE: play a sound at the event sound volume, regardless of the event switches.
     async fn preview_sound(&mut self, sound: String) -> zlink::Result<Result<(), Error>>;
 }

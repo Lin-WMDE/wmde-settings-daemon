@@ -19,6 +19,8 @@ const PROFILE: &str = "stereo";
 const EXTENSIONS: &[&str] = &["oga", "ogg", "wav"];
 /// The theme every theme falls back to, per the spec.
 const FALLBACK_THEME: &str = "freedesktop";
+/// Sounds of the theme that test speakers rather than mark an event.
+const TEST_SOUNDS: &[&str] = &["audio-channel-", "audio-test-signal"];
 
 /// Plays event sounds. One sound at a time per event: a new one cuts the previous one
 /// off, so that a held volume key does not stack clicks.
@@ -84,6 +86,11 @@ impl Player {
         self.playing.lock().await.insert(slot, cut_off);
         Ok(())
     }
+}
+
+/// Names of the sounds of the sound theme and the themes it inherits, sorted.
+pub fn names() -> Vec<String> {
+    theme_sounds(SOUND_THEME, &sound_dirs())
 }
 
 /// The event's switch and sound from the audio config, or their defaults.
@@ -166,6 +173,37 @@ pub fn lookup(name: &str, theme: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         }
         name = name.rsplit_once('-')?.0;
     }
+}
+
+/// Every sound name of `theme` and its chain, without the speaker test sounds and the
+/// names a `.disabled` file switches off; sorted, each once.
+pub fn theme_sounds(theme: &str, dirs: &[PathBuf]) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for theme in theme_chain(theme, dirs) {
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(dir.join(&theme).join(PROFILE)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let (Some(stem), Some(ext)) = (
+                    path.file_stem().and_then(|stem| stem.to_str()),
+                    path.extension().and_then(|ext| ext.to_str()),
+                ) else {
+                    continue;
+                };
+                if EXTENSIONS.contains(&ext)
+                    && !TEST_SOUNDS.iter().any(|prefix| stem.starts_with(prefix))
+                {
+                    names.insert(stem.to_owned());
+                }
+            }
+        }
+    }
+    names
+        .into_iter()
+        .filter(|name| lookup(name, theme, dirs).is_some())
+        .collect()
 }
 
 /// `theme`, then what it inherits, depth first, then `freedesktop`; each once.
@@ -307,6 +345,22 @@ mod tests {
         assert_eq!(
             resolve(root.0.join("own/none.ogg").to_str().unwrap(), &[]),
             None
+        );
+    }
+
+    #[test]
+    fn the_theme_lists_its_sounds_without_tests_and_disabled_ones() {
+        let root = TempDir::new("names");
+        root.file("freedesktop/stereo/bell.oga");
+        root.file("freedesktop/stereo/complete.ogg");
+        root.file("freedesktop/stereo/audio-channel-front-left.oga");
+        root.file("freedesktop/stereo/audio-test-signal.oga");
+        root.file("freedesktop/stereo/trash-empty.oga");
+        root.file("freedesktop/stereo/trash-empty.disabled");
+        root.file("freedesktop/stereo/index.theme");
+        assert_eq!(
+            theme_sounds("freedesktop", std::slice::from_ref(&root.0)),
+            ["bell", "complete"]
         );
     }
 

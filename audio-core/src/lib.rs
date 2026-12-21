@@ -63,6 +63,12 @@ pub struct EventSound {
     pub sound: String,
 }
 
+/// WMDE: names of the sounds of the sound theme, to choose an event sound from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, zlink::introspect::Type)]
+pub struct SoundNames {
+    pub names: Vec<String>,
+}
+
 impl SoundEvent {
     /// The key of the event's [`EventSound`] in [`AUDIO_CONFIG`].
     pub fn config_key(self) -> &'static str {
