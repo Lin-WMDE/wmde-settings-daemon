@@ -577,7 +577,9 @@ impl Model {
                     self.pipewire_sender = Some(handle);
                     // WMDE: at the start, and again after PipeWire itself restarted.
                     for (source, listen) in crate::config::listen() {
-                        self.apply_listen(source, listen);
+                        if listen.enabled {
+                            self.start_listen(source, listen.output, None);
+                        }
                     }
                 }
             }
@@ -1210,16 +1212,31 @@ impl Model {
         self.relabel(None, None).await;
     }
 
-    /// WMDE: start or stop playing an input on an output.
-    pub fn apply_listen(&mut self, source: String, listen: cosmic_settings_audio_core::Listen) {
-        self.pipewire_send(if listen.enabled {
-            pipewire::Request::Listen {
-                source,
-                sink: listen.output,
-            }
-        } else {
-            pipewire::Request::Unlisten { source }
+    /// WMDE: play an input on an output, or on the default one; `started` is told whether it
+    /// runs, or is dropped when there is no PipeWire to ask.
+    pub fn start_listen(
+        &self,
+        source: String,
+        sink: Option<String>,
+        started: Option<std::sync::mpsc::Sender<bool>>,
+    ) {
+        self.pipewire_send(pipewire::Request::Listen {
+            source,
+            sink,
+            started,
         });
+    }
+
+    /// WMDE: stop playing an input on an output.
+    pub fn stop_listen(&self, source: String) {
+        self.pipewire_send(pipewire::Request::Unlisten { source });
+    }
+
+    /// WMDE: the label of the node of this name, if it is there.
+    pub fn node_label(&self, name: &str) -> Option<String> {
+        self.node_info
+            .iter()
+            .find_map(|(_, node)| (node.name == name).then(|| node.label.clone()))
     }
 
     /// WMDE: number identical devices and the nodes on them (see [`crate::labels`]) and

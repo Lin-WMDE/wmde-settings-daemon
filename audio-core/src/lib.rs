@@ -13,6 +13,8 @@ pub enum Error {
     NoActiveSource,
     InvalidPlayback,
     InvalidSink,
+    /// WMDE: PipeWire did not start playing the input on an output.
+    ListenFailed,
     /// WMDE: no file of the sound theme, or no such file, for this sound.
     SoundNotFound { sound: String },
 }
@@ -26,6 +28,7 @@ impl std::fmt::Display for Error {
             Error::NoActiveSource => f.write_str("no active source to apply operation to"),
             Error::InvalidPlayback => f.write_str("node is not an audio playback stream"),
             Error::InvalidSink => f.write_str("node is not an audio sink"),
+            Error::ListenFailed => f.write_str("PipeWire did not start listening to the input"),
             Error::SoundNotFound { sound } => write!(f, "no sound file for {sound:?}"),
         }
     }
@@ -62,6 +65,12 @@ pub struct Listen {
     pub enabled: bool,
     /// Node name of the output; `None` is the default output, whichever it is.
     pub output: Option<String>,
+    /// Label of the input when it was last seen, to show for one that is not there.
+    #[serde(default)]
+    pub label: String,
+    /// Label of the output when it was last seen.
+    #[serde(default)]
+    pub output_label: String,
 }
 
 /// WMDE: the sound theme event sounds are taken from.

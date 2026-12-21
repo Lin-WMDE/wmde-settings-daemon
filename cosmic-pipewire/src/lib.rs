@@ -111,15 +111,25 @@ fn run_service(
 
     let _request_handler = rx.attach(main_loop.loop_(), {
         let state = Rc::downgrade(&state);
-        // WMDE: the inputs listened to, by node name. The handler goes before the context.
+        // WMDE: the inputs listened to, by node name. The closure holds the context too, and so
+        // does this function, which drops the handler first: the modules in the map never
+        // outlive their context.
         let listening = RefCell::new(HashMap::<String, listen::Listen>::new());
         let context = context.clone();
         move |request| match request {
-            Request::Listen { source, sink } => {
+            Request::Listen {
+                source,
+                sink,
+                started,
+            } => {
                 let mut listening = listening.borrow_mut();
                 // The old one goes first, or the input would be heard twice for a moment.
                 listening.remove(&source);
-                match listen::Listen::start(&context, &source, sink.as_deref()) {
+                let listen = listen::Listen::start(&context, &source, sink.as_deref());
+                if let Some(started) = started {
+                    _ = started.send(listen.is_some());
+                }
+                match listen {
                     Some(listen) => {
                         listening.insert(source, listen);
                     }
@@ -554,10 +564,11 @@ pub enum Request {
     /// Request a device's routes, profiles, active routes, and active profile.
     EnumerateDevice(DeviceId),
     /// WMDE: play the source node of this name on the sink node of that name, or on the
-    /// default sink. The nodes may come later.
+    /// default sink. The nodes may come later. `started` is told whether it runs.
     Listen {
         source: String,
         sink: Option<String>,
+        started: Option<std::sync::mpsc::Sender<bool>>,
     },
     /// WMDE: stop playing the source node of this name.
     Unlisten { source: String },

@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! WMDE: listening to an input: a loopback from a source to a sink, as "Listen to this
-//! device" does in Windows. The module lives in the connection of this process, so it goes
-//! away with the process, however that ends.
+//! device" does in Windows. The module lives in the context of this process, so it goes away
+//! with the process, however that ends.
+//!
+//! pipewire-rs has no wrapper for modules, so this one is made of raw calls. They hold because:
+//!
+//! - **Ownership.** The context owns the module; [`Listen`] has a pointer to it and clears it
+//!   on the module's own `destroy` event. The module is destroyed once, by whoever comes first.
+//! - **Thread.** The context, the module, its callback and `Listen` stay on the thread of the
+//!   PipeWire loop. A raw pointer makes `Listen` neither `Send` nor `Sync`, so the compiler
+//!   keeps it there.
+//! - **Order.** `Listen` is dropped before the context. Were it not, the context would destroy
+//!   its modules itself, `destroy` would clear the pointer, and `Drop` would leave it alone.
 
 use pipewire::context::Context;
 use pipewire::sys;

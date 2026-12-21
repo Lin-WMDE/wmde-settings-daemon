@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 use crate::{config, context};
 
+/// WMDE: how long PipeWire has to start a loopback; it takes milliseconds.
+const LISTEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct Server {
     pub backend: context::Context,
     /// WMDE: the player of system event sounds.
@@ -35,26 +38,71 @@ impl Server {
 
     /// WMDE: play the input of this node name on an output, or stop; the choice is saved. The
     /// output is remembered while switched off, as is an input that is not there.
+    ///
+    /// When PipeWire does not start it, the input is saved as switched off and the caller gets
+    /// [`Error::ListenFailed`]: what is saved is always what runs.
     pub async fn set_listen(
         &mut self,
         source: String,
         enabled: bool,
         output: Option<String>,
     ) -> Result<(), Error> {
-        let listen = Listen { enabled, output };
         let mut inputs = config::listen();
-        if listen == Listen::default() {
-            inputs.remove(&source);
+        let known = inputs.get(&source).cloned().unwrap_or_default();
+
+        let (mut listen, started) = {
+            let model = self.backend.model.lock().await;
+            let output_label = output.as_ref().map(|output| {
+                model.node_label(output).unwrap_or_else(|| {
+                    // Not there: the label it was saved with, if it is the same output.
+                    known
+                        .output
+                        .as_ref()
+                        .filter(|known| *known == output)
+                        .map_or_else(|| output.clone(), |_| known.output_label.clone())
+                })
+            });
+            let listen = Listen {
+                enabled,
+                label: model.node_label(&source).unwrap_or(known.label),
+                output_label: output_label.unwrap_or_default(),
+                output,
+            };
+
+            let (sender, started) = std::sync::mpsc::channel();
+            if enabled {
+                model.start_listen(source.clone(), listen.output.clone(), Some(sender));
+            } else {
+                model.stop_listen(source.clone());
+            }
+            (listen, started)
+        };
+
+        let running = !enabled
+            || tokio::task::spawn_blocking(move || started.recv_timeout(LISTEN_TIMEOUT))
+                .await
+                .is_ok_and(|started| started == Ok(true));
+        if !running {
+            listen.enabled = false;
+            // It may still start after the wait.
+            self.backend.model.lock().await.stop_listen(source.clone());
+        }
+
+        if listen.enabled || listen.output.is_some() {
+            inputs.insert(source, listen);
         } else {
-            inputs.insert(source.clone(), listen.clone());
+            inputs.remove(&source);
         }
         config::set_listen(&inputs).map_err(|why| Error::IO {
             code: None,
             why: why.to_string(),
         })?;
 
-        self.backend.model.lock().await.apply_listen(source, listen);
-        Ok(())
+        if running {
+            Ok(())
+        } else {
+            Err(Error::ListenFailed)
+        }
     }
 
     /// WMDE: the sounds of the sound theme to choose an event sound from.
