@@ -106,6 +106,9 @@ impl Node {
                         bluez = Some(update);
                     }
                 }
+                // WMDE: listening to an input is a setting of the input, not a program that
+                // plays.
+                crate::listen::LISTEN_PROP => return None,
                 "device.id" => device_id = value.parse::<u32>().ok(),
                 "object.id" => object_id = Some(value.parse::<u32>().ok()?),
                 "object.serial" => object_serial = Some(value.parse::<u64>().ok()?),

@@ -6,6 +6,9 @@
 pub mod device;
 pub use device::Device;
 
+/// WMDE: listening to an input through an output.
+pub mod listen;
+
 pub mod node;
 use intmap::IntMap;
 pub use node::{MediaClass, Node, NodeProps, PlaybackInfo};
@@ -32,6 +35,7 @@ use pipewire::proxy::{ProxyListener, ProxyT};
 use pipewire::registry::{GlobalObject, Registry};
 use pipewire::types::ObjectType;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -107,7 +111,26 @@ fn run_service(
 
     let _request_handler = rx.attach(main_loop.loop_(), {
         let state = Rc::downgrade(&state);
+        // WMDE: the inputs listened to, by node name. The handler goes before the context.
+        let listening = RefCell::new(HashMap::<String, listen::Listen>::new());
+        let context = context.clone();
         move |request| match request {
+            Request::Listen { source, sink } => {
+                let mut listening = listening.borrow_mut();
+                // The old one goes first, or the input would be heard twice for a moment.
+                listening.remove(&source);
+                match listen::Listen::start(&context, &source, sink.as_deref()) {
+                    Some(listen) => {
+                        listening.insert(source, listen);
+                    }
+                    None => tracing::error!(source, "failed to listen to the input"),
+                }
+            }
+
+            Request::Unlisten { source } => {
+                listening.borrow_mut().remove(&source);
+            }
+
             Request::EnumerateDevice(id) => {
                 if let Some(state) = state.upgrade() {
                     state.borrow_mut().enumerate_device(id);
@@ -530,6 +553,14 @@ pub enum Event {
 pub enum Request {
     /// Request a device's routes, profiles, active routes, and active profile.
     EnumerateDevice(DeviceId),
+    /// WMDE: play the source node of this name on the sink node of that name, or on the
+    /// default sink. The nodes may come later.
+    Listen {
+        source: String,
+        sink: Option<String>,
+    },
+    /// WMDE: stop playing the source node of this name.
+    Unlisten { source: String },
     /// Set property of a metadata object
     SetMetadataProperty {
         name: String,

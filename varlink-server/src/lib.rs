@@ -343,6 +343,22 @@ where
             .await
     }
 
+    /// WMDE: play an input on an output, or stop.
+    #[zlink(interface = "fun.wmde.Settings.Audio", rename = "SetListen")]
+    pub async fn audio_set_listen(
+        &mut self,
+        source: String,
+        enabled: bool,
+        output: Option<String>,
+    ) -> Result<(), audio::Error> {
+        self.0
+            .lock()
+            .await
+            .audio_server
+            .set_listen(source, enabled, output)
+            .await
+    }
+
     /// WMDE: the sounds of the sound theme to choose an event sound from.
     #[zlink(interface = "fun.wmde.Settings.Audio", rename = "SoundNames")]
     pub async fn audio_sound_names(&mut self) -> Result<audio::SoundNames, audio::Error> {

@@ -161,6 +161,15 @@ pub trait CosmicAudioProxy {
         sound: Option<String>,
     ) -> zlink::Result<Result<(), Error>>;
 
+    /// WMDE: play the input of this node name on the output of that node name, or on the
+    /// default output; or stop. The choice is saved in [`LISTEN_KEY`].
+    async fn set_listen(
+        &mut self,
+        source: String,
+        enabled: bool,
+        output: Option<String>,
+    ) -> zlink::Result<Result<(), Error>>;
+
     /// WMDE: the sounds of the sound theme to choose an event sound from.
     async fn sound_names(&mut self) -> zlink::Result<Result<SoundNames, Error>>;
 

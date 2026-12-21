@@ -1,4 +1,6 @@
-use cosmic_config::{Config as CosmicConfig, ConfigGet};
+use cosmic_config::{Config as CosmicConfig, ConfigGet, ConfigSet};
+use cosmic_settings_audio_core::{LISTEN_KEY, Listen};
+use std::collections::BTreeMap;
 
 const AUDIO_CONFIG: &str = "fun.wmde.Audio";
 const AMPLIFICATION_SINK: &str = "amplification_sink";
@@ -12,6 +14,19 @@ pub async fn amplification_sink() -> bool {
             true
         }
     }
+}
+
+/// WMDE: the inputs listened to, by node name.
+pub fn listen() -> BTreeMap<String, Listen> {
+    CosmicConfig::new(AUDIO_CONFIG, 1)
+        .ok()
+        .and_then(|config| config.get(LISTEN_KEY).ok())
+        .unwrap_or_default()
+}
+
+/// WMDE: saves the inputs listened to.
+pub fn set_listen(inputs: &BTreeMap<String, Listen>) -> Result<(), cosmic_config::Error> {
+    CosmicConfig::new(AUDIO_CONFIG, 1)?.set(LISTEN_KEY, inputs)
 }
 
 pub async fn volume_step() -> u32 {

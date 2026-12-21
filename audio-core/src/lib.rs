@@ -52,6 +52,18 @@ pub const AUDIO_CONFIG_VERSION: u64 = 1;
 pub const ALERT_VOLUME_KEY: &str = "alert_volume";
 /// WMDE: the volume of event sounds without the key.
 pub const ALERT_VOLUME_DEFAULT: u32 = 50;
+/// WMDE: key of the inputs listened to: a map from the node name of the input to [`Listen`].
+/// Written by the audio server, on `SetListen`.
+pub const LISTEN_KEY: &str = "listen";
+
+/// WMDE: listening to an input through an output.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Listen {
+    pub enabled: bool,
+    /// Node name of the output; `None` is the default output, whichever it is.
+    pub output: Option<String>,
+}
+
 /// WMDE: the sound theme event sounds are taken from.
 pub const SOUND_THEME: &str = "freedesktop";
 

@@ -575,6 +575,10 @@ impl Model {
             Message::Init(handle) => {
                 if let Some(handle) = Arc::into_inner(handle) {
                     self.pipewire_sender = Some(handle);
+                    // WMDE: at the start, and again after PipeWire itself restarted.
+                    for (source, listen) in crate::config::listen() {
+                        self.apply_listen(source, listen);
+                    }
                 }
             }
         }
@@ -1204,6 +1208,18 @@ impl Model {
         _ = self.active_routes.remove(id);
         self.emit_event(Event::RemoveDevice(id)).await;
         self.relabel(None, None).await;
+    }
+
+    /// WMDE: start or stop playing an input on an output.
+    pub fn apply_listen(&mut self, source: String, listen: cosmic_settings_audio_core::Listen) {
+        self.pipewire_send(if listen.enabled {
+            pipewire::Request::Listen {
+                source,
+                sink: listen.output,
+            }
+        } else {
+            pipewire::Request::Unlisten { source }
+        });
     }
 
     /// WMDE: number identical devices and the nodes on them (see [`crate::labels`]) and
