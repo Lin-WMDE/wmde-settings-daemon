@@ -10,8 +10,8 @@ use cosmic_settings_audio_core::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use tokio::process::Command;
+use tokio::sync::{Mutex, oneshot};
 
 /// Output profile of the theme directories, per the freedesktop sound theme spec.
 const PROFILE: &str = "stereo";
@@ -24,8 +24,9 @@ const FALLBACK_THEME: &str = "freedesktop";
 /// off, so that a held volume key does not stack clicks.
 #[derive(Default)]
 pub struct Player {
-    /// `None` is the preview from Settings.
-    playing: Mutex<HashMap<Option<SoundEvent>, Child>>,
+    /// The cut-off of the sound playing per event; `None` is the preview from Settings.
+    /// Dropping one stops its `pw-play`.
+    playing: Mutex<HashMap<Option<SoundEvent>, oneshot::Sender<()>>>,
 }
 
 impl Player {
@@ -49,7 +50,7 @@ impl Player {
             sound: sound.to_owned(),
         })?;
 
-        let child = Command::new("pw-play")
+        let mut child = Command::new("pw-play")
             .arg("--media-role")
             .arg("Event")
             .arg("--volume")
@@ -67,8 +68,20 @@ impl Player {
                 why: format!("pw-play: {why}"),
             })?;
 
-        // Dropping the previous child of the slot kills it if it still plays.
-        self.playing.lock().await.insert(slot, child);
+        // The task owns the child and waits for it, so a finished `pw-play` is reaped
+        // right away instead of staying a zombie until the next sound.
+        let (cut_off, cut) = oneshot::channel::<()>();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = child.wait() => {}
+                _ = cut => {
+                    let _ = child.kill().await;
+                }
+            }
+        });
+
+        // Replacing the previous cut-off of the slot drops it, which stops that sound.
+        self.playing.lock().await.insert(slot, cut_off);
         Ok(())
     }
 }
@@ -280,7 +293,10 @@ mod tests {
         let root = TempDir::new("disabled");
         root.file("freedesktop/stereo/bell.oga");
         root.file("freedesktop/stereo/bell.disabled");
-        assert_eq!(lookup("bell", "freedesktop", &[root.0.clone()]), None);
+        assert_eq!(
+            lookup("bell", "freedesktop", std::slice::from_ref(&root.0)),
+            None
+        );
     }
 
     #[test]
