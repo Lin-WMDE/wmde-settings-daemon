@@ -375,6 +375,21 @@ impl Model {
         ));
     }
 
+    /// WMDE: the route a node made the default needs, see [`route_to_set`].
+    fn route_to_set(
+        &self,
+        device_id: DeviceId,
+        card_profile_device: u32,
+        direction: Direction,
+    ) -> Option<u32> {
+        route_to_set(
+            self.device_routes.get(device_id)?,
+            self.active_routes.get(device_id).map_or(&[], Vec::as_slice),
+            card_profile_device,
+            direction,
+        )
+    }
+
     pub fn set_default_sink_node_id(&mut self, node_id: NodeId, save: bool) {
         tracing::debug!(target: "audio-backend", "set default sink node {node_id}");
 
@@ -386,15 +401,13 @@ impl Model {
                     .node_info
                     .get(node_id)
                     .and_then(|n| n.card_profile_device)
-                    && let Some(routes) = self.device_routes.get(device_id)
-                    && let Some(route) = routes
-                        .iter()
-                        .find(|r| r.device as u32 == card_profile_device)
+                    && let Some(route) =
+                        self.route_to_set(device_id, card_profile_device, Direction::Output)
                 {
                     self.pipewire_send(pipewire::Request::SetRoute(
                         device_id,
                         card_profile_device,
-                        route.device as u32,
+                        route,
                         save,
                     ));
                 }
@@ -425,16 +438,14 @@ impl Model {
                 .node_info
                 .get(node_id)
                 .and_then(|n| n.card_profile_device)
-                && let Some(routes) = self.device_routes.get(device_id)
-                && let Some(route) = routes
-                    .iter()
-                    .find(|r| r.device as u32 == card_profile_device)
+                && let Some(route) =
+                    self.route_to_set(device_id, card_profile_device, Direction::Input)
             {
-                tracing::debug!(target: "audio-backend", "set route of {device_id} to {card_profile_device} {}", route.device);
+                tracing::debug!(target: "audio-backend", "set route of {device_id} to {card_profile_device} {route}");
                 self.pipewire_send(pipewire::Request::SetRoute(
                     device_id,
                     card_profile_device,
-                    route.device as u32,
+                    route,
                     save,
                 ));
             }
@@ -1493,6 +1504,36 @@ pub fn pipewire_profile_to_cosmic(
     }
 }
 
+/// WMDE: the index of the route to set for a node that becomes the default: none when one is
+/// in use already, which is the user's choice of a jack, otherwise the best one available.
+///
+/// The routes of a device say in `devices` which nodes they serve. Their `device` is only filled
+/// for a route in use; for the others it reads 0, and matching by it put the first jack of the
+/// card, usually an empty microphone, in place of the line in.
+fn route_to_set(
+    routes: &[pipewire::Route],
+    active: &[pipewire::Route],
+    card_profile_device: u32,
+    direction: Direction,
+) -> Option<u32> {
+    let card_profile_device = card_profile_device as i32;
+    if active
+        .iter()
+        .any(|route| route.direction == direction && route.device == card_profile_device)
+    {
+        return None;
+    }
+    routes
+        .iter()
+        .filter(|route| {
+            route.direction == direction
+                && route.devices.contains(&card_profile_device)
+                && !matches!(route.available, Availability::No)
+        })
+        .max_by_key(|route| route.priority)
+        .map(|route| route.index as u32)
+}
+
 pub fn pipewire_route_to_cosmic(
     route: &cosmic_pipewire::Route,
 ) -> cosmic_settings_audio_core::RouteInfo {
@@ -1513,5 +1554,65 @@ pub fn pipewire_route_to_cosmic(
             Availability::Unknown => cosmic_settings_audio_core::Availability::Unknown,
         },
         is_sink: matches!(route.direction, Direction::Output),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn route(
+        index: i32,
+        direction: Direction,
+        devices: &[i32],
+        priority: i32,
+        available: Availability,
+    ) -> pipewire::Route {
+        pipewire::Route {
+            index,
+            direction,
+            devices: devices.to_vec(),
+            priority,
+            available,
+            ..pipewire::Route::default()
+        }
+    }
+
+    /// The routes of a Realtek ALC1220, as PipeWire lists them.
+    fn card() -> Vec<pipewire::Route> {
+        use {Availability as A, Direction as D};
+        vec![
+            route(0, D::Input, &[0], 8500, A::No),
+            route(1, D::Input, &[0], 8200, A::No),
+            route(2, D::Input, &[0], 8100, A::Yes),
+            route(3, D::Output, &[5, 6, 7], 9000, A::Yes),
+            route(4, D::Output, &[5], 9900, A::No),
+            route(5, D::Output, &[11], 100, A::Unknown),
+        ]
+    }
+
+    #[test]
+    fn the_jack_in_use_stays() {
+        let mut line_in = card().remove(2);
+        line_in.device = 0;
+        assert_eq!(route_to_set(&card(), &[line_in], 0, Direction::Input), None);
+    }
+
+    #[test]
+    fn without_one_the_best_available_jack_is_set() {
+        assert_eq!(route_to_set(&card(), &[], 0, Direction::Input), Some(2));
+        assert_eq!(route_to_set(&card(), &[], 5, Direction::Output), Some(3));
+        assert_eq!(route_to_set(&card(), &[], 11, Direction::Output), Some(5));
+        assert_eq!(route_to_set(&card(), &[], 1, Direction::Input), None);
+    }
+
+    #[test]
+    fn a_route_of_the_other_direction_is_not_the_one_in_use() {
+        let mut output = card().remove(3);
+        output.device = 0;
+        assert_eq!(
+            route_to_set(&card(), &[output], 0, Direction::Input),
+            Some(2)
+        );
     }
 }
