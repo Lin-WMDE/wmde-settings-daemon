@@ -192,22 +192,12 @@ impl Shortcuts {
     }
 
     pub fn shortcut_for_action(&self, action: &Action) -> Option<String> {
+        // WMDE: the map has no order of its own, so the choice between equally preferred
+        // bindings goes down to their text; otherwise it differs from start to start.
         self.shortcuts(action)
-            .find(|b| b.key.is_none()) // prefer short bindings
-            .or_else(|| {
-                self.shortcuts(action).find(|b| {
-                    // prefer bindings containing arrow keys
-                    matches!(
-                        b.key,
-                        Some(xkb::Keysym::Down)
-                            | Some(xkb::Keysym::Up)
-                            | Some(xkb::Keysym::Left)
-                            | Some(xkb::Keysym::Right)
-                    )
-                })
-            })
-            .or_else(|| self.shortcuts(action).next()) // take the first one
-            .map(|binding| binding.to_string())
+            .map(|binding| (preference(binding), binding.to_string()))
+            .min()
+            .map(|(_, binding)| binding)
     }
 
     pub fn shortcuts<'a>(&'a self, action: &'a Action) -> impl Iterator<Item = &'a Binding> {
@@ -216,6 +206,26 @@ impl Shortcuts {
             .filter(move |(_, a)| *a == action)
             .map(|(b, _)| b)
     }
+}
+
+/// WMDE: how well a binding stands for its action in a menu, the least first: short bindings,
+/// then arrow keys, then the rest, and fewer modifiers before more. Left and right go before up
+/// and down, so that opposite actions bound to all four arrows show opposite ones.
+fn preference(binding: &Binding) -> (u8, usize, bool) {
+    let (group, vertical) = match binding.key {
+        None => (0, false),
+        Some(xkb::Keysym::Left | xkb::Keysym::Right) => (1, false),
+        Some(xkb::Keysym::Up | xkb::Keysym::Down) => (1, true),
+        Some(_) => (2, false),
+    };
+    let Modifiers {
+        ctrl,
+        alt,
+        shift,
+        logo,
+    } = binding.modifiers;
+    let modifiers = [ctrl, alt, shift, logo].into_iter().filter(|m| *m).count();
+    (group, modifiers, vertical)
 }
 
 /// Whether a key is pressed or released.
@@ -267,5 +277,50 @@ impl<'de> Deserialize<'de> for SystemActionsImpl {
         D: serde::de::Deserializer<'de>,
     {
         deserializer.deserialize_map(SystemActionsMapVisitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    /// What is chosen for an action with these bindings. Every map is hashed anew, so many of
+    /// them show whether the order of a map takes part.
+    fn chosen(bindings: &[&str]) -> String {
+        let choose = || {
+            let map = bindings
+                .iter()
+                .map(|binding| (Binding::from_str(binding).unwrap(), Action::Close));
+            Shortcuts(map.collect())
+                .shortcut_for_action(&Action::Close)
+                .unwrap()
+        };
+        let first = choose();
+        for _ in 0..100 {
+            assert_eq!(choose(), first);
+        }
+        first
+    }
+
+    #[test]
+    fn opposite_actions_show_opposite_arrows() {
+        let previous = ["Super+Ctrl+Shift+Up", "Super+Ctrl+Shift+Left"];
+        assert_eq!(chosen(&previous), "Super+Ctrl+Shift+Left");
+        let next = ["Super+Ctrl+Shift+Down", "Super+Ctrl+Shift+Right"];
+        assert_eq!(chosen(&next), "Super+Ctrl+Shift+Right");
+    }
+
+    #[test]
+    fn the_order_of_preference() {
+        assert_eq!(chosen(&["Super+Left", "Super", "Super+A"]), "Super");
+        assert_eq!(chosen(&["Super+A", "Super+Ctrl+Up"]), "Super+Ctrl+Up");
+        assert_eq!(chosen(&["Super+Ctrl+Left", "Super+Up"]), "Super+Up");
+        assert_eq!(chosen(&["Super+Ctrl+A", "Super+Q"]), "Super+q");
+        assert_eq!(chosen(&["Super+Q", "Alt+F4", "Super+A"]), "Alt+F4");
+        assert_eq!(
+            Shortcuts::default().shortcut_for_action(&Action::Close),
+            None
+        );
     }
 }
