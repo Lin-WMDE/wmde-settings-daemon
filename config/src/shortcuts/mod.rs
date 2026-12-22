@@ -192,19 +192,23 @@ impl Shortcuts {
     }
 
     pub fn shortcut_for_action(&self, action: &Action) -> Option<String> {
-        // WMDE: the map has no order of its own, so the choice between equally preferred
-        // bindings goes down to their text; otherwise it differs from start to start.
         self.shortcuts(action)
-            .map(|binding| (preference(binding), binding.to_string()))
-            .min()
-            .map(|(_, binding)| binding)
+            .next()
+            .map(|binding| binding.to_string())
     }
 
+    /// The bindings of an action, the one to show first.
+    // WMDE: the map has no order of its own, so equally preferred bindings go by their text;
+    // otherwise menus and Settings differ from start to start.
     pub fn shortcuts<'a>(&'a self, action: &'a Action) -> impl Iterator<Item = &'a Binding> {
-        self.0
+        let mut bindings: Vec<_> = self
+            .0
             .iter()
-            .filter(move |(_, a)| *a == action)
+            .filter(|(_, a)| *a == action)
             .map(|(b, _)| b)
+            .collect();
+        bindings.sort_by_cached_key(|binding| (preference(binding), binding.to_string()));
+        bindings.into_iter()
     }
 }
 
@@ -309,6 +313,20 @@ mod tests {
         assert_eq!(chosen(&previous), "Super+Ctrl+Shift+Left");
         let next = ["Super+Ctrl+Shift+Down", "Super+Ctrl+Shift+Right"];
         assert_eq!(chosen(&next), "Super+Ctrl+Shift+Right");
+    }
+
+    #[test]
+    fn every_binding_has_its_place() {
+        let bindings = ["Super+K", "Super+Up", "Super+H", "Super+Left"];
+        for _ in 0..100 {
+            let map = bindings.map(|binding| (Binding::from_str(binding).unwrap(), Action::Close));
+            let shortcuts = Shortcuts(map.into());
+            let shown: Vec<_> = shortcuts
+                .shortcuts(&Action::Close)
+                .map(|binding| binding.to_string())
+                .collect();
+            assert_eq!(shown, ["Super+Left", "Super+Up", "Super+h", "Super+k"]);
+        }
     }
 
     #[test]
