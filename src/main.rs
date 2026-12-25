@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::num::NonZeroUsize;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -346,6 +346,16 @@ impl SettingsDaemon {
     }
 }
 
+// WMDE: a removed key is announced too, its readers go back to the default. There is no file to ask
+// about by then, so what is no key is told by its name.
+/// Whether a changed path can be the file of a key: no directory, no temporary file of `atomicwrites`.
+fn may_be_key(path: &Path) -> bool {
+    !path.is_dir()
+        && !path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".atomicwrite"))
+}
+
 fn backlight_enumerate() -> io::Result<Vec<udev::Device>> {
     let mut enumerator = udev::Enumerator::new()?;
     enumerator.match_subsystem("backlight")?;
@@ -568,7 +578,7 @@ async fn main() -> ExitCode {
                             .paths
                             .into_iter()
                             .filter_map(|path| {
-                                if !path.is_file() {
+                                if !may_be_key(&path) {
                                     return None;
                                 }
                                 let (path, is_state) = if let Some(path) = xdg_config_clone
@@ -751,6 +761,10 @@ async fn main() -> ExitCode {
                                     Ok(enabled) => {
                                         _ = daemon.audio_server.set_mono(enabled).await;
                                     }
+                                    // WMDE: a key that is gone means the default.
+                                    Err(why) if !why.is_err() => {
+                                        _ = daemon.audio_server.set_mono(false).await;
+                                    }
                                     Err(_) => {
                                         tracing::warn!("failed to update settings daemon config");
                                     }
@@ -928,4 +942,28 @@ async fn watch_config_message_stream(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_be_key;
+    use std::fs;
+
+    #[test]
+    fn a_removed_key_is_announced_and_a_temporary_file_is_not() {
+        let dir = std::env::temp_dir().join(format!("wmde-daemon-keys-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let key = dir.join("is_dark");
+
+        fs::write(&key, "true").unwrap();
+        assert!(may_be_key(&key));
+        fs::remove_file(&key).unwrap();
+        assert!(may_be_key(&key));
+
+        assert!(!may_be_key(&dir));
+        // What `atomicwrites` leaves in the events once a key is written.
+        assert!(!may_be_key(&dir.join(".atomicwriteAbC123")));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
